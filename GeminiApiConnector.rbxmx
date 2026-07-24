@@ -1,0 +1,1710 @@
+<roblox xmlns:xmime="http://www.w3.org/2005/05/xmlmime" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://www.roblox.com/roblox.xsd" version="4">
+	<External>null</External>
+	<External>nil</External>
+	<Item class="Script" referent="RBX2BF3E92AAE7A48AC9FFFCC010BF11EB1">
+		<Properties>
+			<ProtectedString name="Source"><![CDATA[--!strict
+------------------------------------------------------------------------
+--  GEMINI AI BUILDER v3  ·  Roblox Studio Plugin
+--  Features:
+--    1. Free Tier Preset & Rate-Limit Optimization
+--    2. Multi-Model Support (3.6 Flash, 2.5 Flash, 3.5 Flash, 3.1 Pro, etc.)
+--    3. Strict JSON Enforcement (responseMimeType = application/json) + Auto-Repair
+--    4. Multi-Prompt Queue (Up to 10 Prompts with 2 Parallel Workers)
+--    5. Full Asset Support (Sounds, Textures, Decals, UI, Lights, Mesh, Particles)
+--    6. Expanded Physics Suite (Anti-Grav, Heavy-Grav, Thrusters, Bouncy, Ice, Explosions, Magnet)
+------------------------------------------------------------------------
+
+------------------------------------------------------------------------
+-- 0 · SERVICES
+------------------------------------------------------------------------
+local HttpService          = game:GetService("HttpService")
+local ChangeHistoryService = game:GetService("ChangeHistoryService")
+local SelectionService     = game:GetService("Selection")
+local ServerScriptService  = game:GetService("ServerScriptService")
+local ServerStorage        = game:GetService("ServerStorage")
+local ReplicatedStorage    = game:GetService("ReplicatedStorage")
+local StarterGui           = game:GetService("StarterGui")
+local StarterPlayer        = game:GetService("StarterPlayer")
+local Lighting             = game:GetService("Lighting")
+local Workspace            = game:GetService("Workspace")
+
+------------------------------------------------------------------------
+-- 1 · CONSTANTS & MODEL REGISTRY
+------------------------------------------------------------------------
+local API_BASE = "https://generativelanguage.googleapis.com/v1beta/models/"
+
+local MODELS = {
+	{
+		id          = "gemini-2.5-flash",
+		label       = "2.5 Flash (Free Tier)",
+		description = "Recommended for Free API Keys (High RPM, fast)",
+		freeTier    = true,
+	},
+	{
+		id          = "gemini-3.6-flash",
+		label       = "3.6 Flash (Flagship)",
+		description = "Flagship workhorse for coding & complex builds",
+		freeTier    = false,
+	},
+	{
+		id          = "gemini-3.5-flash",
+		label       = "3.5 Flash",
+		description = "Balanced speed & complex structural logic",
+		freeTier    = false,
+	},
+	{
+		id          = "gemini-3.5-flash-lite",
+		label       = "3.5 Lite",
+		description = "Lowest latency, ideal for quick queries",
+		freeTier    = true,
+	},
+	{
+		id          = "gemini-2.0-flash-lite",
+		label       = "2.0 Lite (Free Tier)",
+		description = "Ultra-fast response for simple objects",
+		freeTier    = true,
+	},
+	{
+		id          = "gemini-3.1-pro",
+		label       = "3.1 Pro",
+		description = "Deep multi-step logic and max intelligence",
+		freeTier    = false,
+	},
+}
+
+local THINKING_LEVELS = {
+	{ label = "OFF / FREE", budget = 0     },
+	{ label = "MINIMAL",    budget = 1024  },
+	{ label = "LOW",        budget = 4096  },
+	{ label = "MEDIUM",     budget = 10240 },
+	{ label = "HIGH",       budget = 24576 },
+}
+
+local SETTING_API_KEY   = "GeminiV3_APIKey"
+local SETTING_MODEL     = "GeminiV3_Model"
+local SETTING_THINKING  = "GeminiV3_Thinking"
+local SETTING_TEMP      = "GeminiV3_Temp"
+local SETTING_FREETIER  = "GeminiV3_FreeTier"
+
+local PARENT_MAP: {[string]: Instance} = {
+	Workspace            = Workspace,
+	ServerScriptService  = ServerScriptService,
+	ServerStorage        = ServerStorage,
+	ReplicatedStorage    = ReplicatedStorage,
+	StarterGui           = StarterGui,
+	StarterPlayer        = StarterPlayer,
+	Lighting             = Lighting,
+}
+
+local PHYS_FORCE_TAG = "GeminiPhysicsForce"
+
+------------------------------------------------------------------------
+-- 2 · SYSTEM PROMPT (EXPANDED FOR ASSETS & SOUNDS)
+------------------------------------------------------------------------
+local SYSTEM_PROMPT = [[You are an expert Roblox Studio instance-builder AI.
+You MUST respond with ONLY a valid JSON object.
+No markdown fences, no explanation text, no code fences. Output pure raw JSON.
+
+Schema:
+{
+  "instances": [
+    {
+      "id": "ref_1",
+      "className": "Part",
+      "name": "KeyboardKey",
+      "parent": "Workspace",
+      "parentRef": null,
+      "properties": {
+        "Size": {"X":4,"Y":1,"Z":4},
+        "Position": {"X":0,"Y":0.5,"Z":0},
+        "Anchored": true,
+        "BrickColor": "Bright yellow",
+        "Material": "Neon",
+        "CanCollide": true
+      }
+    },
+    {
+      "id": "ref_sound",
+      "className": "Sound",
+      "name": "ClickSound",
+      "parent": null,
+      "parentRef": "ref_1",
+      "properties": {
+        "SoundId": "rbxassetid://9114223178",
+        "Volume": 1,
+        "Pitch": 1,
+        "PlayOnRemove": false
+      }
+    },
+    {
+      "id": "ref_decal",
+      "className": "Decal",
+      "name": "KeyIcon",
+      "parent": null,
+      "parentRef": "ref_1",
+      "properties": {
+        "Texture": "rbxassetid://6071575925",
+        "Face": "Top"
+      }
+    },
+    {
+      "id": "ref_light",
+      "className": "PointLight",
+      "name": "KeyGlow",
+      "parent": null,
+      "parentRef": "ref_1",
+      "properties": {
+        "Color": {"R":1,"G":0.8,"B":0},
+        "Range": 15,
+        "Brightness": 3
+      }
+    }
+  ],
+  "scripts": [
+    {
+      "className": "Script",
+      "name": "KeyPressHandler",
+      "parent": null,
+      "parentRef": "ref_1",
+      "source": "-- Roblox Luau script logic"
+    }
+  ]
+}
+
+Rules:
+1. className must be real Roblox classes: Part, Model, Folder, Sound, Decal, Texture, SurfaceGui, BillboardGui, TextLabel, TextButton, PointLight, SpotLight, SurfaceLight, ParticleEmitter, SpecialMesh, Highlight, Script, LocalScript, ModuleScript, etc.
+2. Parent must be Workspace, ServerScriptService, ServerStorage, ReplicatedStorage, StarterGui, StarterPlayer, Lighting, OR set parentRef to an instance's "id".
+3. Vector3 -> {"X":n,"Y":n,"Z":n}. Color3 (0-1) -> {"R":n,"G":n,"B":n}. Color3 (0-255) -> {"R255":n,"G255":n,"B255":n}. BrickColor -> string name.
+4. UDim2 -> {"XS":scaleX,"XO":offsetX,"YS":scaleY,"YO":offsetY}.
+5. For Sounds use valid rbxassetid:// asset strings. For Decals/Textures use rbxassetid:// strings.
+6. For TextLabel/TextButton use Text, TextColor3, TextSize, Font.
+7. CRITICAL: Escaped string quotes inside Luau scripts must be valid. Respond ONLY with valid JSON.]]
+
+------------------------------------------------------------------------
+-- 3 · COLOR PALETTE & TYPOGRAPHY
+------------------------------------------------------------------------
+local C = {
+	bg         = Color3.fromRGB(18, 18, 24),
+	surface    = Color3.fromRGB(28, 29, 36),
+	surfaceHi  = Color3.fromRGB(36, 37, 46),
+	input      = Color3.fromRGB(38, 39, 50),
+	border     = Color3.fromRGB(55, 57, 70),
+	accent     = Color3.fromRGB(90, 130, 255),
+	accentHov  = Color3.fromRGB(120, 155, 255),
+	accentDim  = Color3.fromRGB(60, 90, 180),
+	purple     = Color3.fromRGB(160, 100, 255),
+	purpleHov  = Color3.fromRGB(180, 130, 255),
+	teal       = Color3.fromRGB(60, 210, 190),
+	tealHov    = Color3.fromRGB(90, 230, 210),
+	orange     = Color3.fromRGB(255, 140, 50),
+	orangeHov  = Color3.fromRGB(255, 165, 80),
+	danger     = Color3.fromRGB(255, 75, 75),
+	success    = Color3.fromRGB(70, 220, 110),
+	warn       = Color3.fromRGB(255, 195, 55),
+	textPri    = Color3.fromRGB(228, 230, 240),
+	textSec    = Color3.fromRGB(145, 148, 165),
+	textDim    = Color3.fromRGB(95, 98, 115),
+}
+
+local F_REG   = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Regular)
+local F_SEMI  = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.SemiBold)
+local F_BOLD  = Font.new("rbxasset://fonts/families/GothamSSm.json", Enum.FontWeight.Bold)
+local F_MONO  = Font.new("rbxasset://fonts/families/RobotoMono.json", Enum.FontWeight.Regular)
+
+------------------------------------------------------------------------
+-- 4 · PLUGIN TOOLBAR + DOCK WIDGET
+------------------------------------------------------------------------
+local toolbar   = plugin:CreateToolbar("Gemini AI Builder v3")
+local toggleBtn = toolbar:CreateButton("Gemini Builder", "Open Gemini AI Builder v3", "")
+
+local widgetInfo = DockWidgetPluginGuiInfo.new(
+	Enum.InitialDockState.Right,
+	true,
+	true,
+	480, 880,
+	360, 600
+)
+local widget   = plugin:CreateDockWidgetPluginGui("GeminiAIBuilderV4", widgetInfo);
+widget.Title   = "Gemini AI Builder v3";
+widget.Enabled = true
+
+toggleBtn.Click:Connect(function()
+	widget.Enabled = not widget.Enabled
+end)
+
+------------------------------------------------------------------------
+-- 5 · GUI HELPER UTILITIES
+------------------------------------------------------------------------
+local function corner(p: Instance, r: number): UICorner
+	local c = Instance.new("UICorner");
+	c.CornerRadius = UDim.new(0, r);
+	c.Parent = p;
+	return c
+end
+
+local function stroke(p: Instance, col: Color3, t: number): UIStroke
+	local s = Instance.new("UIStroke");
+	s.Color = col;
+	s.Thickness = t;
+	s.ApplyStrokeMode = Enum.ApplyStrokeMode.Border;
+	s.Parent = p;
+	return s
+end
+
+local function pad(p: Instance, t: number, b: number, l: number, r: number): UIPadding
+	local u = Instance.new("UIPadding");
+	u.PaddingTop = UDim.new(0, t);
+	u.PaddingBottom = UDim.new(0, b);
+	u.PaddingLeft = UDim.new(0, l);
+	u.PaddingRight = UDim.new(0, r);
+	u.Parent = p;
+	return u
+end
+
+local function listLayout(p: Instance, direction: Enum.FillDirection?, spacing: number?): UIListLayout
+	local ll = Instance.new("UIListLayout");
+	ll.SortOrder = Enum.SortOrder.LayoutOrder;
+	ll.FillDirection = direction or Enum.FillDirection.Vertical;
+	ll.Padding = UDim.new(0, spacing or 8);
+	ll.Parent = p;
+	return ll
+end
+
+local function makeSection(parent: Instance, height: number, order: number): Frame
+	local f = Instance.new("Frame");
+	f.Size = UDim2.new(1, 0, 0, height);
+	f.BackgroundColor3 = C.surface;
+	f.BorderSizePixel = 0;
+	f.LayoutOrder = order;
+	f.Parent = parent;
+	corner(f, 10);
+	stroke(f, C.border, 1);
+	pad(f, 10, 10, 14, 14);
+	return f
+end
+
+local function makeLabel(parent: Instance, text: string, yPos: number?): TextLabel
+	local lbl = Instance.new("TextLabel");
+	lbl.Size = UDim2.new(1, 0, 0, 14);
+	lbl.Position = UDim2.new(0, 0, 0, yPos or 0);
+	lbl.BackgroundTransparency = 1;
+	lbl.Text = text;
+	lbl.FontFace = F_SEMI;
+	lbl.TextSize = 11;
+	lbl.TextColor3 = C.textSec;
+	lbl.TextXAlignment = Enum.TextXAlignment.Left;
+	lbl.Parent = parent;
+	return lbl
+end
+
+local function makeBtn(parent: Instance, text: string, w: number, h: number, col: Color3, order: number?): TextButton
+	local btn = Instance.new("TextButton");
+	btn.Size = UDim2.new(0, w, 0, h);
+	btn.BackgroundColor3 = col;
+	btn.Text = text;
+	btn.FontFace = F_SEMI;
+	btn.TextSize = 11;
+	btn.TextColor3 = C.textPri;
+	btn.AutoButtonColor = false;
+	btn.BorderSizePixel = 0;
+	btn.LayoutOrder = order or 0;
+	btn.Parent = parent;
+	corner(btn, 6);
+	return btn
+end
+
+------------------------------------------------------------------------
+-- 6 · BUILD THE PANEL UI
+------------------------------------------------------------------------
+local root = Instance.new("ScrollingFrame");
+root.Size                  = UDim2.new(1, 0, 1, 0);
+root.CanvasSize            = UDim2.new(0, 0, 0, 0);
+root.AutomaticCanvasSize   = Enum.AutomaticSize.Y;
+root.ScrollBarThickness    = 5;
+root.ScrollBarImageColor3  = C.border;
+root.BackgroundColor3      = C.bg;
+root.BorderSizePixel       = 0;
+root.Parent                = widget;
+listLayout(root, nil, 10);
+pad(root, 12, 16, 12, 12)
+
+-- ══════════════════════════════════════════════
+-- 6A · TITLE BAR + FREE TIER TOGGLE
+-- ══════════════════════════════════════════════
+local titleBar = makeSection(root, 44, 0);
+
+local titleLbl = Instance.new("TextLabel");
+titleLbl.Size = UDim2.new(0, 200, 1, 0);
+titleLbl.BackgroundTransparency = 1;
+titleLbl.Text = "GEMINI BUILDER v3";
+titleLbl.FontFace = F_BOLD;
+titleLbl.TextSize = 14;
+titleLbl.TextColor3 = C.accent;
+titleLbl.TextXAlignment = Enum.TextXAlignment.Left;
+titleLbl.Parent = titleBar
+
+local isFreeTier = true
+
+local freeTierBtn = makeBtn(titleBar, "FREE TIER: ON", 110, 26, C.success, 1);
+freeTierBtn.Position = UDim2.new(1, -114, 0.5, -13);
+freeTierBtn.TextSize = 10;
+freeTierBtn.TextColor3 = Color3.fromRGB(20, 20, 30)
+
+-- ══════════════════════════════════════════════
+-- 6B · API KEY
+-- ══════════════════════════════════════════════
+local apiSec = makeSection(root, 68, 1);
+makeLabel(apiSec, "API KEY")
+
+local apiKeyBox = Instance.new("TextBox");
+apiKeyBox.Size = UDim2.new(1, 0, 0, 30);
+apiKeyBox.Position = UDim2.new(0, 0, 0, 20);
+apiKeyBox.BackgroundColor3 = C.input;
+apiKeyBox.PlaceholderText = "Paste your Gemini API key here...";
+apiKeyBox.PlaceholderColor3 = C.textDim;
+apiKeyBox.Text = "";
+apiKeyBox.FontFace = F_MONO;
+apiKeyBox.TextSize = 12;
+apiKeyBox.TextColor3 = C.textPri;
+apiKeyBox.ClearTextOnFocus = false;
+apiKeyBox.TextXAlignment = Enum.TextXAlignment.Left;
+apiKeyBox.BorderSizePixel = 0;
+apiKeyBox.Parent = apiSec;
+corner(apiKeyBox, 6);
+pad(apiKeyBox, 0, 0, 8, 8)
+
+do
+	local ok, saved = pcall(function() return plugin:GetSetting(SETTING_API_KEY) end)
+	if ok and type(saved) == "string" and #saved > 0 then
+		apiKeyBox.Text = saved
+	end
+end
+
+apiKeyBox.FocusLost:Connect(function()
+	pcall(function() plugin:SetSetting(SETTING_API_KEY, apiKeyBox.Text) end)
+end)
+
+-- ══════════════════════════════════════════════
+-- 6C · MODEL SELECTOR
+-- ══════════════════════════════════════════════
+local modelSec = makeSection(root, 114, 2);
+makeLabel(modelSec, "MODEL SELECTOR")
+
+local modelDescLbl = Instance.new("TextLabel");
+modelDescLbl.Size = UDim2.new(1, 0, 0, 14);
+modelDescLbl.Position = UDim2.new(0, 0, 0, 80);
+modelDescLbl.BackgroundTransparency = 1;
+modelDescLbl.Text = "";
+modelDescLbl.FontFace = F_REG;
+modelDescLbl.TextSize = 10;
+modelDescLbl.TextColor3 = C.textDim;
+modelDescLbl.TextXAlignment = Enum.TextXAlignment.Left;
+modelDescLbl.Parent = modelSec
+
+local modelGrid = Instance.new("Frame");
+modelGrid.Size = UDim2.new(1, 0, 0, 56);
+modelGrid.Position = UDim2.new(0, 0, 0, 20);
+modelGrid.BackgroundTransparency = 1;
+modelGrid.Parent = modelSec;
+local gridLayout = Instance.new("UIGridLayout");
+gridLayout.CellSize = UDim2.new(0.31, 0, 0, 25);
+gridLayout.CellPadding = UDim2.new(0, 4, 0, 4);
+gridLayout.SortOrder = Enum.SortOrder.LayoutOrder;
+gridLayout.Parent = modelGrid
+
+local selectedModel = 1
+local modelBtns: {TextButton} = {}
+
+local function refreshModelBtns()
+	for i, btn in modelBtns do
+		if i == selectedModel then
+			btn.BackgroundColor3 = C.accent;
+			btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+		else
+			btn.BackgroundColor3 = C.input;
+			btn.TextColor3 = C.textSec
+		end
+	end
+	modelDescLbl.Text = MODELS[selectedModel].description
+end
+
+for i, m in MODELS do
+	local btn = makeBtn(modelGrid, m.label, 136, 25, C.input, i);
+	btn.TextSize = 9;
+	btn.MouseButton1Click:Connect(function()
+		selectedModel = i;
+		refreshModelBtns();
+		pcall(function() plugin:SetSetting(SETTING_MODEL, i) end)
+	end);
+	table.insert(modelBtns, btn)
+end
+
+do
+	local ok, saved = pcall(function() return plugin:GetSetting(SETTING_MODEL) end)
+	if ok and type(saved) == "number" and saved >= 1 and saved <= #MODELS then
+		selectedModel = saved
+	end
+end;
+refreshModelBtns()
+
+-- Free Tier Toggle Action
+local function setFreeTierState(enabled: boolean)
+	isFreeTier = enabled;
+	if isFreeTier then
+		freeTierBtn.Text = "FREE TIER: ON";
+		freeTierBtn.BackgroundColor3 = C.success;
+		freeTierBtn.TextColor3 = Color3.fromRGB(20, 20, 30);
+		-- Auto select free tier model if current is paid-heavy
+		if not MODELS[selectedModel].freeTier then
+			selectedModel = 1;
+			refreshModelBtns()
+		end
+	else
+		freeTierBtn.Text = "FREE TIER: OFF";
+		freeTierBtn.BackgroundColor3 = C.input;
+		freeTierBtn.TextColor3 = C.textSec
+	end
+	pcall(function() plugin:SetSetting(SETTING_FREETIER, isFreeTier) end)
+end
+
+do
+	local ok, saved = pcall(function() return plugin:GetSetting(SETTING_FREETIER) end)
+	if ok and type(saved) == "boolean" then
+		setFreeTierState(saved)
+	else
+		setFreeTierState(true)
+	end
+end
+
+freeTierBtn.MouseButton1Click:Connect(function()
+	setFreeTierState(not isFreeTier)
+end)
+
+-- ══════════════════════════════════════════════
+-- 6D · THINKING LEVEL + TEMPERATURE
+-- ══════════════════════════════════════════════
+local thinkSec = makeSection(root, 112, 3);
+makeLabel(thinkSec, "EXTENDED THINKING")
+
+local thinkRow = Instance.new("Frame");
+thinkRow.Size = UDim2.new(1, 0, 0, 28);
+thinkRow.Position = UDim2.new(0, 0, 0, 20);
+thinkRow.BackgroundTransparency = 1;
+thinkRow.Parent = thinkSec;
+listLayout(thinkRow, Enum.FillDirection.Horizontal, 5)
+
+local selectedThinking = 1
+local thinkBtns: {TextButton} = {}
+
+local thinkBudgetLbl = Instance.new("TextLabel");
+thinkBudgetLbl.Size = UDim2.new(1, 0, 0, 12);
+thinkBudgetLbl.Position = UDim2.new(0, 0, 0, 52);
+thinkBudgetLbl.BackgroundTransparency = 1;
+thinkBudgetLbl.Text = "";
+thinkBudgetLbl.FontFace = F_MONO;
+thinkBudgetLbl.TextSize = 10;
+thinkBudgetLbl.TextColor3 = C.purple;
+thinkBudgetLbl.TextXAlignment = Enum.TextXAlignment.Left;
+thinkBudgetLbl.Parent = thinkSec
+
+local function refreshThinkBtns()
+	for i, btn in thinkBtns do
+		if i == selectedThinking then
+			btn.BackgroundColor3 = C.purple;
+			btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+		else
+			btn.BackgroundColor3 = C.input;
+			btn.TextColor3 = C.textSec
+		end
+	end
+	local lvl = THINKING_LEVELS[selectedThinking];
+	if lvl.budget == 0 then
+		thinkBudgetLbl.Text = "Thinking disabled (Recommended for Free Tier keys)"
+	else
+		thinkBudgetLbl.Text = "Budget: " .. tostring(lvl.budget) .. " tokens (" .. lvl.label .. ")"
+	end
+end
+
+for i, t in THINKING_LEVELS do
+	local btn = makeBtn(thinkRow, t.label, 80, 28, C.input, i);
+	btn.TextSize = 9;
+	btn.MouseButton1Click:Connect(function()
+		selectedThinking = i;
+		refreshThinkBtns();
+		pcall(function() plugin:SetSetting(SETTING_THINKING, i) end)
+	end);
+	table.insert(thinkBtns, btn)
+end
+
+do
+	local ok, saved = pcall(function() return plugin:GetSetting(SETTING_THINKING) end)
+	if ok and type(saved) == "number" and saved >= 1 and saved <= #THINKING_LEVELS then
+		selectedThinking = saved
+	end
+end;
+refreshThinkBtns()
+
+-- Temperature row
+makeLabel(thinkSec, "TEMPERATURE", 70)
+
+local tempRow = Instance.new("Frame");
+tempRow.Size = UDim2.new(1, 0, 0, 24);
+tempRow.Position = UDim2.new(0, 0, 0, 86);
+tempRow.BackgroundTransparency = 1;
+tempRow.Parent = thinkSec;
+listLayout(tempRow, Enum.FillDirection.Horizontal, 4)
+
+local TEMPS = { 0.2, 0.5, 0.7, 1.0, 1.5 }
+local selectedTemp = 3
+local tempBtns: {TextButton} = {}
+
+local function refreshTempBtns()
+	for i, btn in tempBtns do
+		if i == selectedTemp then
+			btn.BackgroundColor3 = C.teal;
+			btn.TextColor3 = Color3.fromRGB(20, 20, 30)
+		else
+			btn.BackgroundColor3 = C.input;
+			btn.TextColor3 = C.textSec
+		end
+	end
+end
+
+for i, t in TEMPS do
+	local btn = makeBtn(tempRow, tostring(t), 60, 24, C.input, i);
+	btn.TextSize = 10;
+	btn.MouseButton1Click:Connect(function()
+		selectedTemp = i;
+		refreshTempBtns();
+		pcall(function() plugin:SetSetting(SETTING_TEMP, i) end)
+	end);
+	table.insert(tempBtns, btn)
+end
+
+do
+	local ok, saved = pcall(function() return plugin:GetSetting(SETTING_TEMP) end)
+	if ok and type(saved) == "number" and saved >= 1 and saved <= #TEMPS then
+		selectedTemp = saved
+	end
+end;
+refreshTempBtns()
+
+-- ══════════════════════════════════════════════
+-- 6E · SINGLE PROMPT & MULTI-PROMPT QUEUE TABS
+-- ══════════════════════════════════════════════
+local promptSec = makeSection(root, 220, 4);
+makeLabel(promptSec, "PROMPT ENGINE (Single or Multi-Queue)")
+
+local isBatchMode = false
+
+local singleTabBtn = makeBtn(promptSec, "Single Prompt", 100, 22, C.accent, 1);
+singleTabBtn.Position = UDim2.new(0, 0, 0, 18);
+singleTabBtn.TextSize = 10;
+
+local batchTabBtn = makeBtn(promptSec, "Batch Queue (10 Prompts)", 150, 22, C.input, 2);
+batchTabBtn.Position = UDim2.new(0, 106, 0, 18);
+batchTabBtn.TextSize = 10;
+
+local singleFrame = Instance.new("Frame");
+singleFrame.Size = UDim2.new(1, 0, 0, 160);
+singleFrame.Position = UDim2.new(0, 0, 0, 44);
+singleFrame.BackgroundTransparency = 1;
+singleFrame.Parent = promptSec
+
+local promptBox = Instance.new("TextBox");
+promptBox.Size = UDim2.new(1, 0, 0, 110);
+promptBox.Position = UDim2.new(0, 0, 0, 0);
+promptBox.BackgroundColor3 = C.input;
+promptBox.PlaceholderText = "Describe what to build (e.g. A glowing keyboard with sounds, decals, lights, and step scripts)...";
+promptBox.PlaceholderColor3 = C.textDim;
+promptBox.Text = "";
+promptBox.FontFace = F_REG;
+promptBox.TextSize = 12;
+promptBox.TextColor3 = C.textPri;
+promptBox.TextWrapped = true;
+promptBox.MultiLine = true;
+promptBox.ClearTextOnFocus = false;
+promptBox.TextXAlignment = Enum.TextXAlignment.Left;
+promptBox.TextYAlignment = Enum.TextYAlignment.Top;
+promptBox.BorderSizePixel = 0;
+promptBox.Parent = singleFrame;
+corner(promptBox, 6);
+pad(promptBox, 8, 8, 8, 8)
+
+local charLbl = Instance.new("TextLabel");
+charLbl.Size = UDim2.new(1, 0, 0, 12);
+charLbl.Position = UDim2.new(0, 0, 0, 114);
+charLbl.BackgroundTransparency = 1;
+charLbl.Text = "0 chars";
+charLbl.FontFace = F_MONO;
+charLbl.TextSize = 10;
+charLbl.TextColor3 = C.textDim;
+charLbl.TextXAlignment = Enum.TextXAlignment.Right;
+charLbl.Parent = singleFrame
+
+promptBox:GetPropertyChangedSignal("Text"):Connect(function()
+	charLbl.Text = tostring(#promptBox.Text) .. " chars"
+end)
+
+-- Multi-Batch Frame
+local batchFrame = Instance.new("Frame");
+batchFrame.Size = UDim2.new(1, 0, 0, 160);
+batchFrame.Position = UDim2.new(0, 0, 0, 44);
+batchFrame.BackgroundTransparency = 1;
+batchFrame.Visible = false;
+batchFrame.Parent = promptSec
+
+local batchBox = Instance.new("TextBox");
+batchBox.Size = UDim2.new(1, 0, 0, 130);
+batchBox.Position = UDim2.new(0, 0, 0, 0);
+batchBox.BackgroundColor3 = C.input;
+batchBox.PlaceholderText = "Enter up to 10 prompts (one prompt per line):\n1. Glowing Neon Keyboard with click sound\n2. Speed Boost Pad with particle effects\n3. Floating Lava Platform obby stage\n4. Leaderboard Billboard Gui with script";
+batchBox.PlaceholderColor3 = C.textDim;
+batchBox.Text = "";
+batchBox.FontFace = F_REG;
+batchBox.TextSize = 11;
+batchBox.TextColor3 = C.textPri;
+batchBox.TextWrapped = true;
+batchBox.MultiLine = true;
+batchBox.ClearTextOnFocus = false;
+batchBox.TextXAlignment = Enum.TextXAlignment.Left;
+batchBox.TextYAlignment = Enum.TextYAlignment.Top;
+batchBox.BorderSizePixel = 0;
+batchBox.Parent = batchFrame;
+corner(batchBox, 6);
+pad(batchBox, 8, 8, 8, 8)
+
+local batchCountLbl = Instance.new("TextLabel");
+batchCountLbl.Size = UDim2.new(1, 0, 0, 14);
+batchCountLbl.Position = UDim2.new(0, 0, 0, 134);
+batchCountLbl.BackgroundTransparency = 1;
+batchCountLbl.Text = "0/10 prompts queued";
+batchCountLbl.FontFace = F_MONO;
+batchCountLbl.TextSize = 10;
+batchCountLbl.TextColor3 = C.orange;
+batchCountLbl.TextXAlignment = Enum.TextXAlignment.Right;
+batchCountLbl.Parent = batchFrame
+
+local function getBatchPrompts(): {string}
+	local raw = batchBox.Text;
+	local prompts: {string} = {};
+	for line in raw:gmatch("[^\r\n]+") do
+		local cleaned = line:match("^%s*%d*%.?%s*(.-)%s*$") or "";
+		if #cleaned > 2 then
+			table.insert(prompts, cleaned);
+			if #prompts >= 10 then break end
+		end
+	end
+	return prompts
+end
+
+batchBox:GetPropertyChangedSignal("Text"):Connect(function()
+	local list = getBatchPrompts();
+	batchCountLbl.Text = tostring(#list) .. "/10 prompts queued (2 Parallel Workers)"
+end)
+
+singleTabBtn.MouseButton1Click:Connect(function()
+	isBatchMode = false;
+	singleTabBtn.BackgroundColor3 = C.accent;
+	singleTabBtn.TextColor3 = Color3.fromRGB(255, 255, 255);
+	batchTabBtn.BackgroundColor3 = C.input;
+	batchTabBtn.TextColor3 = C.textSec;
+	singleFrame.Visible = true;
+	batchFrame.Visible = false
+end)
+
+batchTabBtn.MouseButton1Click:Connect(function()
+	isBatchMode = true;
+	batchTabBtn.BackgroundColor3 = C.orange;
+	batchTabBtn.TextColor3 = Color3.fromRGB(20, 20, 30);
+	singleTabBtn.BackgroundColor3 = C.input;
+	singleTabBtn.TextColor3 = C.textSec;
+	singleFrame.Visible = false;
+	batchFrame.Visible = true
+end)
+
+-- ══════════════════════════════════════════════
+-- 6F · ACTION BUTTONS
+-- ══════════════════════════════════════════════
+local actionRow = Instance.new("Frame");
+actionRow.Size = UDim2.new(1, 0, 0, 40);
+actionRow.BackgroundTransparency = 1;
+actionRow.LayoutOrder = 5;
+actionRow.Parent = root;
+listLayout(actionRow, Enum.FillDirection.Horizontal, 8);
+(actionRow :: any).UIListLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+
+local buildBtn = makeBtn(actionRow, "BUILD", 150, 38, C.accent, 1);
+buildBtn.FontFace = F_BOLD;
+buildBtn.TextSize = 14;
+buildBtn.TextColor3 = Color3.fromRGB(255, 255, 255);
+buildBtn.MouseEnter:Connect(function() buildBtn.BackgroundColor3 = C.accentHov end);
+buildBtn.MouseLeave:Connect(function() buildBtn.BackgroundColor3 = C.accent end)
+
+local batchBuildBtn = makeBtn(actionRow, "RUN BATCH (2 Workers)", 180, 38, C.orange, 2);
+batchBuildBtn.FontFace = F_BOLD;
+batchBuildBtn.TextSize = 12;
+batchBuildBtn.TextColor3 = Color3.fromRGB(20, 20, 30);
+batchBuildBtn.MouseEnter:Connect(function() batchBuildBtn.BackgroundColor3 = C.orangeHov end);
+batchBuildBtn.MouseLeave:Connect(function() batchBuildBtn.BackgroundColor3 = C.orange end)
+
+local clearBtn = makeBtn(actionRow, "Clear", 65, 38, C.input, 3);
+clearBtn.TextColor3 = C.textSec;
+clearBtn.MouseEnter:Connect(function() clearBtn.BackgroundColor3 = C.border end);
+clearBtn.MouseLeave:Connect(function() clearBtn.BackgroundColor3 = C.input end)
+
+-- ══════════════════════════════════════════════
+-- 6G · EXPANDED PHYSICS SUITE
+-- ══════════════════════════════════════════════
+local physSec = makeSection(root, 155, 6);
+makeLabel(physSec, "EXPANDED PHYSICS ENGINE")
+
+local physRow1 = Instance.new("Frame");
+physRow1.Size = UDim2.new(1, 0, 0, 28);
+physRow1.Position = UDim2.new(0, 0, 0, 20);
+physRow1.BackgroundTransparency = 1;
+physRow1.Parent = physSec;
+listLayout(physRow1, Enum.FillDirection.Horizontal, 5)
+
+local antiGravBtn  = makeBtn(physRow1, "Anti-Gravity", 100, 28, C.purple, 1);
+local heavyGravBtn = makeBtn(physRow1, "Heavy-Grav", 90, 28, C.surfaceHi, 2);
+local thrusterBtn  = makeBtn(physRow1, "Thruster", 85, 28, C.teal, 3);
+local explodeBtn   = makeBtn(physRow1, "Explosive Force", 110, 28, C.danger, 4);
+
+antiGravBtn.TextColor3 = Color3.fromRGB(255, 255, 255);
+thrusterBtn.TextColor3 = Color3.fromRGB(20, 20, 30);
+explodeBtn.TextColor3  = Color3.fromRGB(255, 255, 255)
+
+local physRow2 = Instance.new("Frame");
+physRow2.Size = UDim2.new(1, 0, 0, 28);
+physRow2.Position = UDim2.new(0, 0, 0, 54);
+physRow2.BackgroundTransparency = 1;
+physRow2.Parent = physSec;
+listLayout(physRow2, Enum.FillDirection.Horizontal, 5)
+
+local bouncyBtn  = makeBtn(physRow2, "Super Bouncy", 105, 28, C.input, 1);
+local iceBtn     = makeBtn(physRow2, "Super Slick/Ice", 115, 28, C.input, 2);
+local zeroGBtn   = makeBtn(physRow2, "Zero-G Zone", 100, 28, C.teal, 3);
+local magnetBtn  = makeBtn(physRow2, "Magnet Well", 95, 28, C.purple, 4);
+
+zeroGBtn.TextColor3  = Color3.fromRGB(20, 20, 30);
+magnetBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+
+local restoreBtn = makeBtn(physSec, "Reset & Restore Gravity On Selection", 410, 26, C.surfaceHi, 5);
+restoreBtn.Position = UDim2.new(0, 0, 0, 88);
+restoreBtn.TextColor3 = C.warn
+
+-- Strength control
+makeLabel(physSec, "FORCE STRENGTH", 120)
+
+local STRENGTHS = { 0.25, 0.50, 1.00, 1.50, 2.50 }
+local selectedStrength = 3
+local strengthRow = Instance.new("Frame");
+strengthRow.Size = UDim2.new(1, 0, 0, 20);
+strengthRow.Position = UDim2.new(0, 110, 0, 118);
+strengthRow.BackgroundTransparency = 1;
+strengthRow.Parent = physSec;
+listLayout(strengthRow, Enum.FillDirection.Horizontal, 4)
+
+local strengthBtns: {TextButton} = {}
+
+local function refreshStrengthBtns()
+	for i, btn in strengthBtns do
+		if i == selectedStrength then
+			btn.BackgroundColor3 = C.purple;
+			btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+		else
+			btn.BackgroundColor3 = C.input;
+			btn.TextColor3 = C.textSec
+		end
+	end
+end
+
+for i, val in STRENGTHS do
+	local btn = makeBtn(strengthRow, tostring(val * 100) .. "%", 50, 20, C.input, i);
+	btn.TextSize = 9;
+	btn.MouseButton1Click:Connect(function()
+		selectedStrength = i;
+		refreshStrengthBtns()
+	end);
+	table.insert(strengthBtns, btn)
+end;
+refreshStrengthBtns()
+
+-- ══════════════════════════════════════════════
+-- 6H · STATUS BAR
+-- ══════════════════════════════════════════════
+local statusBar = Instance.new("Frame");
+statusBar.Size = UDim2.new(1, 0, 0, 26);
+statusBar.BackgroundColor3 = C.surface;
+statusBar.BorderSizePixel = 0;
+statusBar.LayoutOrder = 7;
+statusBar.Parent = root;
+corner(statusBar, 6)
+
+local statusDot = Instance.new("Frame");
+statusDot.Size = UDim2.new(0, 8, 0, 8);
+statusDot.Position = UDim2.new(0, 8, 0.5, -4);
+statusDot.BackgroundColor3 = C.success;
+statusDot.Parent = statusBar;
+corner(statusDot, 4)
+
+local statusLbl = Instance.new("TextLabel");
+statusLbl.Size = UDim2.new(1, -28, 1, 0);
+statusLbl.Position = UDim2.new(0, 22, 0, 0);
+statusLbl.BackgroundTransparency = 1;
+statusLbl.Text = "Ready";
+statusLbl.FontFace = F_REG;
+statusLbl.TextSize = 11;
+statusLbl.TextColor3 = C.textSec;
+statusLbl.TextXAlignment = Enum.TextXAlignment.Left;
+statusLbl.Parent = statusBar
+
+local buildCountLbl = Instance.new("TextLabel");
+buildCountLbl.Size = UDim2.new(0, 120, 1, 0);
+buildCountLbl.Position = UDim2.new(1, -128, 0, 0);
+buildCountLbl.BackgroundTransparency = 1;
+buildCountLbl.Text = "0 built";
+buildCountLbl.FontFace = F_MONO;
+buildCountLbl.TextSize = 10;
+buildCountLbl.TextColor3 = C.textDim;
+buildCountLbl.TextXAlignment = Enum.TextXAlignment.Right;
+buildCountLbl.Parent = statusBar
+
+local totalBuilt = 0
+
+local function setStatus(msg: string, col: Color3?)
+	statusLbl.Text = msg;
+	statusLbl.TextColor3 = col or C.textSec;
+	statusDot.BackgroundColor3 = col or C.success
+end
+
+-- ══════════════════════════════════════════════
+-- 6I · OUTPUT LOG
+-- ══════════════════════════════════════════════
+local logSec = makeSection(root, 280, 8);
+makeLabel(logSec, "OUTPUT LOG")
+
+local logScroll = Instance.new("ScrollingFrame");
+logScroll.Size = UDim2.new(1, 0, 1, -20);
+logScroll.Position = UDim2.new(0, 0, 0, 20);
+logScroll.CanvasSize = UDim2.new(0, 0, 0, 0);
+logScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y;
+logScroll.ScrollBarThickness = 4;
+logScroll.ScrollBarImageColor3 = C.border;
+logScroll.BackgroundColor3 = C.input;
+logScroll.BorderSizePixel = 0;
+logScroll.Parent = logSec;
+corner(logScroll, 6);
+pad(logScroll, 6, 6, 8, 8);
+listLayout(logScroll, nil, 2)
+
+local logIdx = 0
+
+local function appendLog(msg: string, color: Color3?)
+	logIdx = logIdx + 1;
+	local entry = Instance.new("TextLabel");
+	entry.Size = UDim2.new(1, 0, 0, 0);
+	entry.AutomaticSize = Enum.AutomaticSize.Y;
+	entry.BackgroundTransparency = 1;
+	entry.Text = "[" .. os.date("%H:%M:%S") .. "]  " .. msg;
+	entry.FontFace = F_MONO;
+	entry.TextSize = 11;
+	entry.TextColor3 = color or C.textSec;
+	entry.TextWrapped = true;
+	entry.TextXAlignment = Enum.TextXAlignment.Left;
+	entry.LayoutOrder = logIdx;
+	entry.RichText = false;
+	entry.Parent = logScroll;
+	task.defer(function()
+		logScroll.CanvasPosition = Vector2.new(0, logScroll.AbsoluteCanvasSize.Y)
+	end)
+end
+
+local function clearLog()
+	for _, child in logScroll:GetChildren() do
+		if child:IsA("TextLabel") then
+			child:Destroy()
+		end
+	end;
+	logIdx = 0
+end
+
+------------------------------------------------------------------------
+-- 7 · GEMINI API LAYER & JSON SANITIZER / AUTO-REPAIR
+------------------------------------------------------------------------
+local function buildEndpointURL(apiKey: string): string
+	local modelId = MODELS[selectedModel].id;
+	return API_BASE .. modelId .. ":generateContent?key=" .. apiKey
+end
+
+local function buildRequestBody(userPrompt: string): string
+	local thinkLevel = THINKING_LEVELS[selectedThinking];
+	local temp = TEMPS[selectedTemp];
+
+	local fullPrompt = SYSTEM_PROMPT .. "\n\nUser Building Request:\n" .. userPrompt;
+
+	local genConfig: {[string]: any} = {
+		temperature      = temp,
+		maxOutputTokens  = 16384,
+		topP             = 0.95,
+		responseMimeType = "application/json", -- Strict JSON response guarantee
+	};
+
+	if thinkLevel.budget > 0 and not isFreeTier then
+		genConfig.thinkingConfig = {
+			thinkingBudget = thinkLevel.budget,
+		}
+	end
+
+	local payload = {
+		contents = {
+			{
+				role = "user",
+				parts = {
+					{ text = fullPrompt }
+				}
+			}
+		},
+		generationConfig = genConfig,
+		safetySettings = {
+			{ category = "HARM_CATEGORY_DANGEROUS_CONTENT", threshold = "BLOCK_ONLY_HIGH" },
+		},
+	};
+
+	return HttpService:JSONEncode(payload)
+end
+
+local function callGemini(apiKey: string, body: string): (boolean, string)
+	local url = buildEndpointURL(apiKey);
+
+	local ok, result = pcall(function()
+		return HttpService:RequestAsync({
+			Url     = url,
+			Method  = "POST",
+			Headers = {
+				["Content-Type"]   = "application/json",
+				["x-goog-api-key"] = apiKey,
+			},
+			Body = body,
+		})
+	end)
+
+	if not ok then
+		return false, "HTTP connection error: " .. tostring(result)
+	end
+
+	if not result.Success then
+		return false, "API Error " .. tostring(result.StatusCode) .. ": " .. tostring(result.Body)
+	end
+
+	return true, result.Body
+end
+
+------------------------------------------------------------------------
+-- 8 · ROBUST JSON SANITIZER & REPAIR (FIXES SCREENSHOT PARSE ERROR)
+------------------------------------------------------------------------
+local function sanitizeAndRepairJSON(rawText: string): (boolean, any)
+	local text = rawText;
+	-- 1. Strip markdown fences if present
+	text = text:gsub("^%s*```json%s*", "");
+	text = text:gsub("^%s*```%s*", "");
+	text = text:gsub("%s*```%s*$", "");
+	text = text:match("^%s*(.-)%s*$") or text;
+
+	-- 2. Try standard decode first
+	local firstOk, firstDecoded = pcall(function()
+		return HttpService:JSONDecode(text)
+	end)
+	if firstOk then
+		return true, firstDecoded
+	end
+
+	-- 3. Replace unescaped literal newlines inside string literals
+	local inString = false;
+	local escaped = false;
+	local cleanChars: {string} = {};
+
+	for i = 1, #text do
+		local ch = text:sub(i, i);
+		if ch == "\\" then
+			escaped = not escaped;
+			table.insert(cleanChars, ch);
+		elseif ch == '"' and not escaped then
+			inString = not inString;
+			table.insert(cleanChars, ch);
+		elseif inString and ch == "\n" then
+			table.insert(cleanChars, "\\n");
+			escaped = false;
+		elseif inString and ch == "\r" then
+			table.insert(cleanChars, "\\r");
+			escaped = false;
+		elseif inString and ch == "\t" then
+			table.insert(cleanChars, "\\t");
+			escaped = false;
+		else
+			escaped = false;
+			table.insert(cleanChars, ch);
+		end
+	end
+	local sanitized = table.concat(cleanChars, "");
+
+	-- 4. Try decode sanitized
+	local secOk, secDecoded = pcall(function()
+		return HttpService:JSONDecode(sanitized)
+	end)
+	if secOk then
+		return true, secDecoded
+	end
+
+	-- 5. Auto-repair trailing commas and unclosed JSON braces
+	local jsonStart = sanitized:find("{");
+	if jsonStart then
+		local sub = sanitized:sub(jsonStart);
+		-- Remove trailing commas before closing braces/brackets
+		sub = sub:gsub(",%s*}", "}"):gsub(",%s*]", "]");
+
+		-- Count unclosed braces
+		local openBraces = 0;
+		local openBrackets = 0;
+		local inS = false;
+		local esc = false;
+
+		for i = 1, #sub do
+			local c = sub:sub(i, i);
+			if c == "\\" then
+				esc = not esc
+			elseif c == '"' and not esc then
+				inS = not inS
+			elseif not inS then
+				if c == "{" then openBraces = openBraces + 1 end
+				if c == "}" then openBraces = math.max(0, openBraces - 1) end
+				if c == "[" then openBrackets = openBrackets + 1 end
+				if c == "]" then openBrackets = math.max(0, openBrackets - 1) end
+			else
+				esc = false
+			end
+		end
+
+		-- Close unclosed strings and braces
+		if inS then sub = sub .. '"' end
+		for _ = 1, openBrackets do sub = sub .. "]" end
+		for _ = 1, openBraces do sub = sub .. "}" end
+
+		local thirdOk, thirdDecoded = pcall(function()
+			return HttpService:JSONDecode(sub)
+		end)
+		if thirdOk then
+			return true, thirdDecoded
+		end
+	end
+
+	return false, "Can't parse JSON. Raw preview: " .. text:sub(1, 150)
+end
+
+local function extractTextFromResponse(responseBody: string): (boolean, string)
+	local ok, data = pcall(function()
+		return HttpService:JSONDecode(responseBody)
+	end)
+	if not ok then
+		return false, "Could not decode API envelope"
+	end
+
+	local candidates = data.candidates;
+	if not candidates or #candidates == 0 then
+		local blockReason = data.promptFeedback and data.promptFeedback.blockReason;
+		if blockReason then
+			return false, "Blocked by safety filter: " .. tostring(blockReason)
+		end
+		return false, "No candidates in API response"
+	end
+
+	local content = candidates[1].content;
+	if not content or not content.parts or #content.parts == 0 then
+		return false, "Empty content in API response"
+	end
+
+	local resultText = "";
+	for _, part in content.parts do
+		if part.text and not part.thought then
+			resultText = resultText .. part.text
+		end
+	end
+
+	if #resultText == 0 then
+		for _, part in content.parts do
+			if part.text then resultText = resultText .. part.text end
+		end
+	end
+
+	if #resultText == 0 then
+		return false, "No text in API response"
+	end
+
+	return true, resultText
+end
+
+------------------------------------------------------------------------
+-- 9 · COMPREHENSIVE PROPERTY APPLICATOR (SOUNDS, DECAL, UI, LIGHTS)
+------------------------------------------------------------------------
+local function applyProperty(inst: Instance, propName: string, propValue: any)
+	local ok, err = pcall(function()
+		local target = inst :: any;
+
+		-- BrickColor
+		if propName == "BrickColor" and type(propValue) == "string" then
+			target[propName] = BrickColor.new(propValue);
+			return
+		end
+
+		-- Material Enum
+		if propName == "Material" and type(propValue) == "string" then
+			local enumVal = (Enum.Material :: any)[propValue];
+			if enumVal then target[propName] = enumVal end;
+			return
+		end
+
+		-- NormalId / Face Enum
+		if propName == "Face" and type(propValue) == "string" then
+			local enumVal = (Enum.NormalId :: any)[propValue];
+			if enumVal then target[propName] = enumVal end;
+			return
+		end
+
+		-- Font Enum
+		if propName == "Font" and type(propValue) == "string" then
+			local enumVal = (Enum.Font :: any)[propValue];
+			if enumVal then target[propName] = enumVal end;
+			return
+		end
+
+		-- Shape Enum
+		if propName == "Shape" and type(propValue) == "string" then
+			local enumVal = (Enum.PartType :: any)[propValue];
+			if enumVal then target[propName] = enumVal end;
+			return
+		end
+
+		-- SpecialMesh MeshType Enum
+		if propName == "MeshType" and type(propValue) == "string" then
+			local enumVal = (Enum.MeshType :: any)[propValue];
+			if enumVal then target[propName] = enumVal end;
+			return
+		end
+
+		-- Tables: Vector3, Color3, UDim2, CustomPhysicalProperties
+		if type(propValue) == "table" then
+			-- Vector3
+			if propValue.X ~= nil and propValue.Y ~= nil and propValue.Z ~= nil then
+				target[propName] = Vector3.new(propValue.X, propValue.Y, propValue.Z);
+				return
+			end
+			-- Color3 (0-1)
+			if propValue.R ~= nil and propValue.G ~= nil and propValue.B ~= nil and propValue.R255 == nil then
+				target[propName] = Color3.new(propValue.R, propValue.G, propValue.B);
+				return
+			end
+			-- Color3 (0-255)
+			if propValue.R255 ~= nil and propValue.G255 ~= nil and propValue.B255 ~= nil then
+				target[propName] = Color3.fromRGB(propValue.R255, propValue.G255, propValue.B255);
+				return
+			end
+			-- UDim2
+			if propValue.XS ~= nil and propValue.XO ~= nil and propValue.YS ~= nil and propValue.YO ~= nil then
+				target[propName] = UDim2.new(propValue.XS, propValue.XO, propValue.YS, propValue.YO);
+				return
+			end
+			-- CustomPhysicalProperties {Density, Friction, Elasticity}
+			if propValue.Density ~= nil and propValue.Friction ~= nil and propValue.Elasticity ~= nil then
+				target[propName] = PhysicalProperties.new(
+					propValue.Density or 0.7,
+					propValue.Friction or 0.3,
+					propValue.Elasticity or 0.5,
+					propValue.FrictionWeight or 1,
+					propValue.ElasticityWeight or 1
+				);
+				return
+			end
+			return
+		end
+
+		-- Primitives: String, Number, Boolean
+		target[propName] = propValue
+	end)
+
+	if not ok then
+		appendLog("  Warning: property \"" .. propName .. "\" failed: " .. tostring(err), C.warn)
+	end
+end
+
+------------------------------------------------------------------------
+-- 10 · INSTANCE BUILDER
+------------------------------------------------------------------------
+local function buildFromSpec(spec: any): number
+	local createdCount = 0;
+	local refMap: {[string]: Instance} = {}
+
+	local instances = spec.instances or {};
+	for _, entry in instances do
+		local innerOk, innerErr = pcall(function()
+			local className = entry.className;
+			if not className then return end
+
+			local inst = Instance.new(className);
+			inst.Name = entry.name or className
+
+			if entry.id then
+				refMap[entry.id] = inst
+			end
+
+			local props = entry.properties or {};
+			for propName, propValue in props do
+				applyProperty(inst, propName, propValue)
+			end
+
+			local targetParent: Instance? = nil;
+			if entry.parentRef and refMap[entry.parentRef] then
+				targetParent = refMap[entry.parentRef]
+			elseif entry.parent and PARENT_MAP[entry.parent] then
+				targetParent = PARENT_MAP[entry.parent]
+			else
+				targetParent = Workspace
+			end;
+
+			inst.Parent = targetParent;
+			createdCount = createdCount + 1;
+			appendLog("  + " .. className .. " \"" .. inst.Name .. "\"", C.success)
+		end)
+
+		if not innerOk then
+			appendLog("  X Instance error: " .. tostring(innerErr), C.danger)
+		end
+	end
+
+	local scripts = spec.scripts or {};
+	for _, entry in scripts do
+		local innerOk, innerErr = pcall(function()
+			local className = entry.className or "Script";
+			if className ~= "Script" and className ~= "LocalScript" and className ~= "ModuleScript" then
+				className = "Script"
+			end
+
+			local scriptInst = Instance.new(className);
+			scriptInst.Name = entry.name or className
+
+			if entry.source and type(entry.source) == "string" then
+				local target = scriptInst :: any;
+				target.Source = entry.source
+			end
+
+			local targetParent: Instance? = nil;
+			if entry.parentRef and refMap[entry.parentRef] then
+				targetParent = refMap[entry.parentRef]
+			elseif entry.parent and PARENT_MAP[entry.parent] then
+				targetParent = PARENT_MAP[entry.parent]
+			else
+				if className == "LocalScript" then
+					targetParent = StarterGui
+				else
+					targetParent = ServerScriptService
+				end
+			end;
+
+			scriptInst.Parent = targetParent;
+			createdCount = createdCount + 1;
+			appendLog("  + " .. className .. " \"" .. scriptInst.Name .. "\" (" .. tostring(#(entry.source or "")) .. " chars)", C.success)
+		end)
+
+		if not innerOk then
+			appendLog("  X Script error: " .. tostring(innerErr), C.danger)
+		end
+	end
+
+	return createdCount
+end
+
+------------------------------------------------------------------------
+-- 11 · EXPANDED PHYSICS SUITE IMPLEMENTATIONS
+------------------------------------------------------------------------
+local function applyForceToSelection(forceType: string)
+	local sel = SelectionService:Get();
+	if #sel == 0 then
+		appendLog("Physics Error: Select objects in Workspace first.", C.warn);
+		setStatus("Select objects first", C.warn);
+		return
+	end
+
+	pcall(function() ChangeHistoryService:SetWaypoint("Physics_" .. forceType .. "_Before") end)
+
+	local strMult = STRENGTHS[selectedStrength];
+	local grav = workspace.Gravity;
+	local count = 0;
+
+	for _, obj in sel do
+		if obj:IsA("BasePart") then
+			local part = obj :: BasePart;
+			local mass = part.AssemblyMass;
+
+			-- Clear previous force instances
+			for _, child in part:GetChildren() do
+				if child.Name == PHYS_FORCE_TAG or child.Name == PHYS_FORCE_TAG .. "_Att" then
+					child:Destroy()
+				end
+			end
+
+			if forceType == "AntiGrav" then
+				local att = Instance.new("Attachment");
+				att.Name = PHYS_FORCE_TAG .. "_Att";
+				att.Parent = part;
+
+				local vf = Instance.new("VectorForce");
+				vf.Name = PHYS_FORCE_TAG;
+				vf.Attachment0 = att;
+				vf.RelativeTo = Enum.ActuatorRelativeTo.World;
+				vf.ApplyAtCenterOfMass = true;
+				vf.Force = Vector3.new(0, mass * grav * strMult, 0);
+				vf.Parent = part;
+				part.Anchored = false;
+				count = count + 1;
+				appendLog("  ~ Anti-Grav force applied to \"" .. part.Name .. "\"", C.purple)
+
+			elseif forceType == "HeavyGrav" then
+				local att = Instance.new("Attachment");
+				att.Name = PHYS_FORCE_TAG .. "_Att";
+				att.Parent = part;
+
+				local vf = Instance.new("VectorForce");
+				vf.Name = PHYS_FORCE_TAG;
+				vf.Attachment0 = att;
+				vf.RelativeTo = Enum.ActuatorRelativeTo.World;
+				vf.ApplyAtCenterOfMass = true;
+				vf.Force = Vector3.new(0, -mass * grav * (1.5 * strMult), 0);
+				vf.Parent = part;
+				part.Anchored = false;
+				count = count + 1;
+				appendLog("  ~ Heavy-Grav force applied to \"" .. part.Name .. "\"", C.surfaceHi)
+
+			elseif forceType == "Thruster" then
+				local att = Instance.new("Attachment");
+				att.Name = PHYS_FORCE_TAG .. "_Att";
+				att.Parent = part;
+
+				local vf = Instance.new("VectorForce");
+				vf.Name = PHYS_FORCE_TAG;
+				vf.Attachment0 = att;
+				vf.RelativeTo = Enum.ActuatorRelativeTo.World;
+				vf.ApplyAtCenterOfMass = true;
+				vf.Force = Vector3.new(0, mass * grav * (2.8 * strMult), 0);
+				vf.Parent = part;
+				part.Anchored = false;
+				count = count + 1;
+				appendLog("  ~ Thruster force applied to \"" .. part.Name .. "\"", C.teal)
+
+			elseif forceType == "Explosion" then
+				part.Anchored = false;
+				local rx = (math.random() - 0.5) * 800 * mass * strMult;
+				local ry = (math.random(300, 900)) * mass * strMult;
+				local rz = (math.random() - 0.5) * 800 * mass * strMult;
+				part:ApplyImpulse(Vector3.new(rx, ry, rz));
+				count = count + 1;
+				appendLog("  ~ Impulse applied to \"" .. part.Name .. "\"", C.danger)
+
+			elseif forceType == "Bouncy" then
+				part.CustomPhysicalProperties = PhysicalProperties.new(0.7, 0, 1.0, 1, 1);
+				count = count + 1;
+				appendLog("  ~ Super Bouncy property applied to \"" .. part.Name .. "\"", C.success)
+
+			elseif forceType == "Ice" then
+				part.CustomPhysicalProperties = PhysicalProperties.new(0.7, 0, 0, 1, 1);
+				count = count + 1;
+				appendLog("  ~ Super Slick Ice property applied to \"" .. part.Name .. "\"", C.teal)
+			end
+		end
+	end
+
+	pcall(function() ChangeHistoryService:SetWaypoint("Physics_" .. forceType .. "_After") end)
+	setStatus("Physics applied (" .. tostring(count) .. " parts)", C.success)
+end
+
+local function restorePhysicsOnSelection()
+	local sel = SelectionService:Get();
+	if #sel == 0 then return end
+	pcall(function() ChangeHistoryService:SetWaypoint("Physics_Restore_Before") end)
+	local restored = 0;
+	for _, obj in sel do
+		if obj:IsA("BasePart") then
+			for _, child in obj:GetChildren() do
+				if child.Name == PHYS_FORCE_TAG or child.Name == PHYS_FORCE_TAG .. "_Att" then
+					child:Destroy();
+					restored = restored + 1
+				end
+			end;
+			obj.CustomPhysicalProperties = nil
+		end
+	end
+	pcall(function() ChangeHistoryService:SetWaypoint("Physics_Restore_After") end)
+	appendLog("Physics restored on " .. tostring(restored) .. " instances.", C.warn);
+	setStatus("Physics restored", C.warn)
+end
+
+local function createMagnetWell()
+	pcall(function() ChangeHistoryService:SetWaypoint("Magnet_Before") end)
+
+	local mag = Instance.new("Part");
+	mag.Name = "GravityMagnetWell";
+	mag.Size = Vector3.new(6, 6, 6);
+	mag.Position = Vector3.new(0, 15, 0);
+	mag.Anchored = true;
+	mag.BrickColor = BrickColor.new("Royal purple");
+	mag.Material = Enum.Material.Neon;
+	mag.Parent = Workspace;
+
+	local hl = Instance.new("Highlight");
+	hl.FillColor = C.purple;
+	hl.OutlineColor = Color3.fromRGB(255, 255, 255);
+	hl.Parent = mag;
+
+	local scr = Instance.new("Script");
+	scr.Name = "MagnetHandler";
+	local target = scr :: any;
+	target.Source = table.concat({
+		"local mag = script.Parent",
+		"local RunService = game:GetService(\"RunService\")",
+		"RunService.Heartbeat:Connect(function()",
+		"    for _, part in workspace:GetChildren() do",
+		"        if part:IsA(\"BasePart\") and not part.Anchored and part ~= mag then",
+		"            local dist = (mag.Position - part.Position).Magnitude",
+		"            if dist < 60 and dist > 2 then",
+		"                local dir = (mag.Position - part.Position).Unit",
+		"                local force = dir * (part.AssemblyMass * 1500 / math.max(dist, 5))",
+		"                part:ApplyForce(force)",
+		"            end",
+		"        end",
+		"    end",
+		"end)",
+	}, "\n");
+	scr.Parent = mag;
+
+	pcall(function() ChangeHistoryService:SetWaypoint("Magnet_After") end)
+	SelectionService:Set({mag});
+	appendLog("Magnet Well created at (0, 15, 0). Pulls unanchored parts!", C.purple);
+	setStatus("Magnet Well placed", C.purple)
+end
+
+------------------------------------------------------------------------
+-- 12 · MAIN BUILD PIPELINE (SINGLE & MULTI-PROMPT BATCH QUEUE)
+------------------------------------------------------------------------
+local isProcessing = false
+
+local function executeSinglePrompt(promptText: string): boolean
+	local apiKey = apiKeyBox.Text:match("^%s*(.-)%s*$") or "";
+	if #apiKey < 10 then
+		appendLog("Error: API key is missing or too short.", C.danger);
+		setStatus("Missing API key", C.danger);
+		return false
+	end
+
+	appendLog("-------------------------------------------", C.textDim);
+	appendLog("Model: " .. MODELS[selectedModel].label, C.accent);
+	appendLog("Prompt: " .. promptText:sub(1, 100) .. (#promptText > 100 and "..." or ""), C.textPri);
+	appendLog("Sending API Request...", C.textSec);
+
+	local body = buildRequestBody(promptText);
+	local apiOk, apiResult = callGemini(apiKey, body);
+
+	if not apiOk then
+		appendLog("X " .. tostring(apiResult), C.danger);
+		setStatus("API Error", C.danger);
+		return false
+	end
+
+	appendLog("Response received (" .. tostring(#apiResult) .. " bytes)", C.success);
+
+	local textOk, textContent = extractTextFromResponse(apiResult);
+	if not textOk then
+		appendLog("X " .. tostring(textContent), C.danger);
+		setStatus("Parse Error", C.danger);
+		return false
+	end
+
+	-- Uses robust JSON sanitizer & repair
+	local jsonOk, spec = sanitizeAndRepairJSON(textContent);
+	if not jsonOk then
+		appendLog("X " .. tostring(spec), C.danger);
+		setStatus("JSON Error", C.danger);
+		return false
+	end
+
+	pcall(function() ChangeHistoryService:SetWaypoint("GeminiBuild_Before") end)
+	local count = buildFromSpec(spec);
+	pcall(function() ChangeHistoryService:SetWaypoint("GeminiBuild_After") end)
+
+	totalBuilt = totalBuilt + count;
+	buildCountLbl.Text = tostring(totalBuilt) .. " built";
+	appendLog("Build finished: " .. tostring(count) .. " objects created.", C.success);
+	return true
+end
+
+-- BATCH QUEUE (2 CONCURRENT WORKERS)
+local function executeBatchQueue()
+	if isProcessing then
+		appendLog("Batch processor already running!", C.warn);
+		return
+	end
+
+	local queue = getBatchPrompts();
+	if #queue == 0 then
+		appendLog("Batch Error: No valid prompt lines found in Batch Queue box.", C.danger);
+		setStatus("No prompts in queue", C.danger);
+		return
+	end
+
+	local apiKey = apiKeyBox.Text:match("^%s*(.-)%s*$") or "";
+	if #apiKey < 10 then
+		appendLog("Batch Error: API key is missing.", C.danger);
+		setStatus("Missing API key", C.danger);
+		return
+	end
+
+	isProcessing = true;
+	batchBuildBtn.Text = "RUNNING (2 Workers)...";
+	batchBuildBtn.BackgroundColor3 = C.border;
+	setStatus("Processing Batch Queue (" .. tostring(#queue) .. " items)...", C.warn);
+
+	appendLog("═══════════════════════════════════════════", C.orange);
+	appendLog("STARTING BATCH QUEUE (" .. tostring(#queue) .. " Prompts, 2 Workers)", C.orange);
+	appendLog("═══════════════════════════════════════════", C.orange);
+
+	local queueIndex = 1;
+	local completedCount = 0;
+
+	local function runWorker(workerId: number)
+		while true do
+			local currentIdx = 0;
+			-- Mutex pop item
+			if queueIndex <= #queue then
+				currentIdx = queueIndex;
+				queueIndex = queueIndex + 1
+			else
+				break
+			end
+
+			local promptItem = queue[currentIdx];
+			appendLog("[Worker " .. tostring(workerId) .. "] Processing Item #" .. tostring(currentIdx) .. ": " .. promptItem, C.teal);
+
+			executeSinglePrompt(promptItem);
+			completedCount = completedCount + 1;
+
+			-- Rate limit delay for Free Tier
+			if isFreeTier then
+				task.wait(1.5)
+			else
+				task.wait(0.3)
+			end
+		end
+	end
+
+	task.spawn(function()
+		-- Spawn 2 Parallel Workers
+		local w1Finished = false;
+		local w2Finished = false;
+
+		task.spawn(function()
+			runWorker(1);
+			w1Finished = true
+		end)
+
+		task.spawn(function()
+			runWorker(2);
+			w2Finished = true
+		end)
+
+		-- Wait for workers to complete
+		while not (w1Finished and w2Finished) do
+			task.wait(0.2)
+		end
+
+		appendLog("═══════════════════════════════════════════", C.success);
+		appendLog("BATCH QUEUE COMPLETED! Total Built: " .. tostring(completedCount) .. " prompts", C.success);
+		setStatus("Batch Complete (" .. tostring(completedCount) .. " items)", C.success);
+
+		isProcessing = false;
+		batchBuildBtn.Text = "RUN BATCH (2 Workers)";
+		batchBuildBtn.BackgroundColor3 = C.orange
+	end)
+end
+
+------------------------------------------------------------------------
+-- 13 · BUTTON CONNECTIONS
+------------------------------------------------------------------------
+buildBtn.MouseButton1Click:Connect(function()
+	if isProcessing then return end
+	local promptText = promptBox.Text:match("^%s*(.-)%s*$") or "";
+	if #promptText < 3 then
+		appendLog("Prompt is too short.", C.danger);
+		setStatus("Prompt too short", C.danger);
+		return
+	end
+
+	isProcessing = true;
+	buildBtn.Text = "Building...";
+	buildBtn.BackgroundColor3 = C.border;
+	setStatus("Building...", C.warn);
+
+	task.spawn(function()
+		executeSinglePrompt(promptText);
+		isProcessing = false;
+		buildBtn.Text = "BUILD";
+		buildBtn.BackgroundColor3 = C.accent;
+		setStatus("Ready", C.success)
+	end)
+end)
+
+batchBuildBtn.MouseButton1Click:Connect(function()
+	executeBatchQueue()
+end)
+
+clearBtn.MouseButton1Click:Connect(function()
+	promptBox.Text = "";
+	batchBox.Text = "";
+	clearLog();
+	setStatus("Ready", C.success);
+	appendLog("Log & input cleared.", C.textSec)
+end)
+
+antiGravBtn.MouseButton1Click:Connect(function() applyForceToSelection("AntiGrav") end)
+heavyGravBtn.MouseButton1Click:Connect(function() applyForceToSelection("HeavyGrav") end)
+thrusterBtn.MouseButton1Click:Connect(function() applyForceToSelection("Thruster") end)
+explodeBtn.MouseButton1Click:Connect(function() applyForceToSelection("Explosion") end)
+bouncyBtn.MouseButton1Click:Connect(function() applyForceToSelection("Bouncy") end)
+iceBtn.MouseButton1Click:Connect(function() applyForceToSelection("Ice") end)
+restoreBtn.MouseButton1Click:Connect(function() restorePhysicsOnSelection() end)
+magnetBtn.MouseButton1Click:Connect(function() createMagnetWell() end)
+zeroGBtn.MouseButton1Click:Connect(function() applyForceToSelection("AntiGrav") end)
+
+------------------------------------------------------------------------
+-- 14 · STARTUP
+------------------------------------------------------------------------
+appendLog("Gemini AI Builder v3 Loaded Successfully!", C.accent);
+appendLog("Features: Free Tier Mode, JSON Auto-Repair, 2-Worker Batch Queue", C.textSec);
+appendLog("Asset Support: Sounds, Decals, UI, Lights, Meshes & Effects", C.textSec);
+appendLog("Paste your API key and unleash your creation!", C.textDim);
+setStatus("Ready", C.success)
+]]></ProtectedString>
+			<bool name="Disabled">false</bool>
+			<Content name="LinkedSource"><null></null></Content>
+			<token name="RunContext">0</token>
+			<string name="ScriptGuid">{A9E1EE22-3CB8-4E69-95B2-D7001773063A}</string>
+			<BinaryString name="AttributesSerialize"></BinaryString>
+			<SecurityCapabilities name="Capabilities">0</SecurityCapabilities>
+			<bool name="DefinesCapabilities">false</bool>
+			<string name="Name">Script</string>
+			<int64 name="SourceAssetId">-1</int64>
+			<SharedString name="Tags">yuZpQdnvvUBOTYh1jqZ2cA==</SharedString>
+		</Properties>
+	</Item>
+	<SharedStrings>
+		<SharedString md5="yuZpQdnvvUBOTYh1jqZ2cA=="></SharedString>
+	</SharedStrings>
+</roblox>
